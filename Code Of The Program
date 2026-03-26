@@ -1,0 +1,1830 @@
+import javax.swing.*;
+import javax.swing.border.*;
+import java.awt.*;
+import java.awt.event.*;
+import java.io.*;
+import java.util.*;
+import java.util.List;
+
+// =============================================================================
+//  Smart Exam Simulator & Academic Management System
+//  CLEAN UI EDITION  |  Version 8.1  |  SYLLABUS-STRICT EDITION (Non-Blocking)
+//  Concepts Used: OOP, Abstract Classes, Interfaces, Threads, Static Members,
+//                 Arrays, Strings, Exception Handling, File I/O.
+// =============================================================================
+
+public class SmartExamSimulator {
+
+    // =========================================================================
+    //  CONSTANTS
+    // =========================================================================
+    static final String TEACHER_USERNAME = "admin";
+    static final String TEACHER_PASSWORD = "exam123";
+    static final String APP_TITLE        = "S-EXAM  |  Smart Exam Simulator";
+    static final String DB_FILE_NAME     = "smart_exam_db.dat";
+
+    // --- Colour palette ---
+    static final Color C_BG     = new Color(18,  22,  30);
+    static final Color C_PANEL  = new Color(26,  32,  44);
+    static final Color C_CARD   = new Color(36,  44,  60);
+    static final Color C_BORDER = new Color(55,  65,  85);
+    static final Color C_BLUE   = new Color(66, 135, 245);
+    static final Color C_GREEN  = new Color(52, 199, 120);
+    static final Color C_RED    = new Color(235, 75,  75);
+    static final Color C_YELLOW = new Color(230,175,  50);
+    static final Color C_WHITE  = new Color(230,237,245);
+    static final Color C_GREY   = new Color(140,155,175);
+    static final Color C_SELBG  = new Color(30,  80, 170);
+    static final Color C_SELBDR = new Color(66, 135, 245);
+
+    // --- Fonts ---
+    static final Font F_HEADER = new Font("SansSerif", Font.BOLD,  20);
+    static final Font F_TITLE  = new Font("SansSerif", Font.BOLD,  15);
+    static final Font F_BODY   = new Font("SansSerif", Font.PLAIN, 14);
+    static final Font F_SMALL  = new Font("SansSerif", Font.PLAIN, 12);
+    static final Font F_MONO   = new Font("Monospaced", Font.PLAIN,13);
+    static final Font F_BTN    = new Font("SansSerif", Font.BOLD,  13);
+    static final Font F_QNUM   = new Font("SansSerif", Font.BOLD,  13);
+    static final Font F_TIMER  = new Font("Monospaced", Font.BOLD, 20);
+
+    // =========================================================================
+    //  GLOBAL STATE
+    // =========================================================================
+    static List<Exam>   exams        = new ArrayList<>();
+    static List<Result> resultLedger = new ArrayList<>();
+    
+    static final List<ExamDialog> liveSessions = new ArrayList<>();
+    static final List<AppFrame>   activeWindows = new ArrayList<>();
+
+    // =========================================================================
+    //  FILE I/O ENGINE
+    // =========================================================================
+    @SuppressWarnings("unchecked")
+    static void loadDatabase() {
+        File file = new File(DB_FILE_NAME);
+        if (file.exists()) {
+            try (ObjectInputStream ois = new ObjectInputStream(new FileInputStream(file))) {
+                exams = (List<Exam>) ois.readObject();
+                resultLedger = (List<Result>) ois.readObject();
+                System.out.println("Local Database loaded.");
+            } catch (Exception e) {
+                seedQuestions();
+            }
+        } else {
+            seedQuestions();
+            saveDatabase();
+        }
+    }
+
+    static void saveDatabase() {
+        try (ObjectOutputStream oos = new ObjectOutputStream(new FileOutputStream(DB_FILE_NAME))) {
+            oos.writeObject(exams);
+            oos.writeObject(resultLedger);
+            SwingUtilities.invokeLater(() -> {
+                for (AppFrame frame : activeWindows) frame.updateGlobalStats();
+            });
+        } catch (Exception ignored) {}
+    }
+
+    static void seedQuestions() {
+        Exam defaultExam = new Exam("Core Java Assessment", 300);
+        defaultExam.getQuestions().add(new Question("What is the output of: System.out.println(2+3);", new String[]{"23","5","Error","None"}, 1, "Easy", "Java Basics"));
+        defaultExam.getQuestions().add(new Question("Which keyword is used to inherit a class in Java?", new String[]{"implements","inherits","extends","super"}, 2, "Easy", "OOP"));
+        defaultExam.getQuestions().add(new Question("What does JVM stand for?", new String[]{"Java Virtual Machine","Java Versatile Module", "Java Variable Method","None of these"}, 0, "Easy", "Java Basics"));
+        exams.add(defaultExam);
+        
+        Exam sqlExam = new Exam("SQL Fundamentals", 600);
+        sqlExam.getQuestions().add(new Question("What does SQL stand for?", new String[]{"Structured Query Language", "Strong Question Language", "Structured Question List", "None"}, 0, "Easy", "Database"));
+        sqlExam.getQuestions().add(new Question("Which statement is used to extract data from a database?", new String[]{"GET", "EXTRACT", "SELECT", "OPEN"}, 2, "Easy", "Queries"));
+        exams.add(sqlExam);
+    }
+
+    // =========================================================================
+    //  DATA MODELS
+    // =========================================================================
+    static class Exam implements Serializable {
+        private static final long serialVersionUID = 1L;
+        private String title;
+        private int duration; 
+        private final List<Question> questions = new ArrayList<>();
+
+        Exam(String title, int duration) { 
+            this.title = title; 
+            this.duration = duration; 
+        }
+        
+        String getTitle() { return title; }
+        void setTitle(String title) { this.title = title; }
+        int getDuration() { return duration; }
+        void setDuration(int duration) { this.duration = duration; }
+        List<Question> getQuestions() { return questions; }
+        
+        @Override public String toString() { return title; } 
+    }
+
+    static abstract class User {
+        private String name;
+        User(String name) { this.name = name; }
+        String getName()  { return name; }
+        abstract String getRole(); 
+    }
+
+    static class Student extends User {
+        Student(String name) { super(name); } 
+        @Override String getRole() { return "Student"; }
+    }
+
+    static class Teacher extends User {
+        Teacher() { super("Professor"); }
+        @Override String getRole() { return "Teacher"; }
+
+        static void authenticate(String u, String p) throws AuthException {
+            if (u == null || u.trim().isEmpty() || p == null || p.trim().isEmpty()) 
+                throw new AuthException("Username and password cannot be empty.");
+            if (!u.equals(TEACHER_USERNAME) || !p.equals(TEACHER_PASSWORD)) 
+                throw new AuthException("Incorrect credentials.");
+        }
+    }
+
+    static class AuthException extends Exception { 
+        AuthException(String msg) { super(msg); } 
+    }
+
+    static class Question implements Serializable {
+        private static final long serialVersionUID = 1L;
+        private String   text; 
+        private String[] options; 
+        private int      answerIndex; 
+        private String   difficulty; 
+        private String   topic;
+
+        Question(String text, String[] options, int answerIndex, String difficulty, String topic) {
+            this.text = text; 
+            this.options = options; 
+            this.answerIndex = answerIndex; 
+            this.difficulty = difficulty; 
+            this.topic = topic;
+        }
+        
+        String getText() { return text; } 
+        String[] getOptions() { return options; } 
+        int getAnswerIndex() { return answerIndex; } 
+        String getDifficulty() { return difficulty; } 
+        String getTopic() { return topic; }
+    }
+
+    final static class Result implements Serializable {
+        private static final long serialVersionUID = 1L;
+        private final String studentName; 
+        private String examName; 
+        private final int score; 
+        private final int total;
+        private final Map<String,Integer> topicCorrect; 
+        private final Map<String,Integer> topicTotal;
+
+        Result(String studentName, String examName, int score, int total, Map<String,Integer> topicCorrect, Map<String,Integer> topicTotal) {
+            this.studentName = studentName; this.examName = examName; this.score = score; this.total = total; this.topicCorrect = topicCorrect; this.topicTotal = topicTotal;
+        }
+        
+        String getName() { return studentName; } 
+        String getExamName() { return examName; } 
+        void setExamName(String examName) { this.examName = examName; }
+        int getScore() { return score; } 
+        int getTotal() { return total; } 
+        
+        double getPct() { return total==0 ? 0 : ((double)score*100.0/total); }
+        
+        Map<String,Integer> getTopicTotal() { return topicTotal; } 
+        Map<String,Integer> getTopicCorrect() { return topicCorrect; }
+    }
+
+    // =========================================================================
+    //  INTERFACES & POLYMORPHISM
+    // =========================================================================
+    interface Analyzable {
+        String       getGrade(double pct);
+        String       getFeedback(double pct);
+    }
+
+    static class ResultAnalyzer implements Analyzable {
+        @Override public String getGrade(double pct) {
+            if (pct >= 90) return "A+  [Distinction]"; 
+            if (pct >= 80) return "A   [Excellent]"; 
+            if (pct >= 70) return "B+  [Good]";
+            if (pct >= 60) return "B   [Above Average]"; 
+            if (pct >= 50) return "C   [Average]"; 
+            return "F   [Fail - Needs Work]";
+        }
+        @Override public String getFeedback(double pct) {
+            if (pct >= 80) return "Outstanding! You have a solid grasp of the material.";
+            if (pct >= 60) return "Good effort. Revisit weak topics to push further.";
+            if (pct >= 40) return "Average score. Practice more on fundamental concepts.";
+            return "Needs significant revision. Review all topics carefully.";
+        }
+    }
+
+    static class ReportGenerator {
+        static String studentReport(Result r, ResultAnalyzer az) {
+            StringBuilder sb = new StringBuilder();
+            sb.append("================================================\n");
+            sb.append("         STUDENT PERFORMANCE REPORT             \n");
+            sb.append("================================================\n");
+            sb.append(String.format("  Name    :  %s%n", r.getName()));
+            sb.append(String.format("  Exam    :  %s%n", r.getExamName()));
+            sb.append(String.format("  Score   :  %d / %d%n", r.getScore(), r.getTotal()));
+            sb.append(String.format("  Percent :  %.1f%%%n", r.getPct()));
+            sb.append(String.format("  Grade   :  %s%n", az.getGrade(r.getPct())));
+            sb.append("------------------------------------------------\n");
+            return sb.toString();
+        }
+
+        static String classReport(Exam activeExam) {
+            if (activeExam == null) return "  No exam selected.";
+            List<Result> examResults = new ArrayList<>();
+            
+            for(Result r : resultLedger) {
+                if(r.getExamName().equals(activeExam.getTitle())) {
+                    examResults.add(r);
+                }
+            }
+            
+            if (examResults.isEmpty()) return "  No results recorded for this exam yet.";
+            
+            StringBuilder sb = new StringBuilder();
+            double sum=0, high=-1, low=101; 
+            String highName="", lowName="";
+            
+            for (Result r : examResults) {
+                sum += r.getPct();
+                if (r.getPct() > high) { high=r.getPct(); highName=r.getName(); }
+                if (r.getPct() < low)  { low =r.getPct(); lowName =r.getName(); }
+            }
+            
+            sb.append("================================================\n");
+            sb.append("            CLASS ANALYTICS REPORT              \n");
+            sb.append("================================================\n");
+            sb.append(String.format("  Exam Name       :  %s%n", activeExam.getTitle()));
+            sb.append(String.format("  Total Attempts  :  %d%n", examResults.size()));
+            sb.append(String.format("  Class Average   :  %.1f%%%n", sum/examResults.size()));
+            sb.append("------------------------------------------------\n  All Results:\n");
+            for (Result r : examResults) {
+                sb.append(String.format("    %-18s  %d/%-3d  %.1f%%%n", r.getName(), r.getScore(), r.getTotal(), r.getPct()));
+            }
+            return sb.toString();
+        }
+    }
+
+    // =========================================================================
+    //  UI FACTORY
+    // =========================================================================
+    static class UI {
+        static JButton primaryBtn(String text, Color bg) {
+            JButton b = new JButton(text); b.setBackground(bg); b.setForeground(C_WHITE); b.setFont(F_BTN);
+            b.setFocusPainted(false); b.setBorderPainted(false); b.setOpaque(true); b.setCursor(Cursor.getPredefinedCursor(Cursor.HAND_CURSOR));
+            b.setBorder(BorderFactory.createEmptyBorder(11, 22, 11, 22));
+            Color hov = bg.brighter();
+            b.addMouseListener(new MouseAdapter() {
+                public void mouseEntered(MouseEvent e) { if(b.isEnabled()) b.setBackground(hov); }
+                public void mouseExited (MouseEvent e) { if(b.isEnabled()) b.setBackground(bg);  }
+            });
+            return b;
+        }
+
+        static JButton ghostBtn(String text) {
+            JButton b = new JButton(text); b.setBackground(C_CARD); b.setForeground(C_WHITE); b.setFont(F_BTN);
+            b.setFocusPainted(false); b.setOpaque(true); b.setCursor(Cursor.getPredefinedCursor(Cursor.HAND_CURSOR));
+            b.setBorder(BorderFactory.createCompoundBorder(BorderFactory.createLineBorder(C_BORDER, 1), BorderFactory.createEmptyBorder(9, 18, 9, 18)));
+            b.addMouseListener(new MouseAdapter() {
+                public void mouseEntered(MouseEvent e) { b.setBackground(C_BORDER); }
+                public void mouseExited (MouseEvent e) { b.setBackground(C_CARD);   }
+            });
+            return b;
+        }
+
+        static JButton navBtn(String text, Runnable action) {
+            JButton b = new JButton(text); b.setMaximumSize(new Dimension(Integer.MAX_VALUE, 44)); b.setAlignmentX(Component.LEFT_ALIGNMENT);
+            b.setBackground(C_PANEL); b.setForeground(C_WHITE); b.setFont(F_BTN); b.setFocusPainted(false); b.setBorderPainted(false);
+            b.setOpaque(true); b.setHorizontalAlignment(SwingConstants.LEFT); b.setBorder(BorderFactory.createEmptyBorder(11, 20, 11, 20));
+            b.setCursor(Cursor.getPredefinedCursor(Cursor.HAND_CURSOR));
+            b.addMouseListener(new MouseAdapter() {
+                public void mouseEntered(MouseEvent e) { b.setBackground(C_CARD); b.setForeground(C_BLUE); }
+                public void mouseExited(MouseEvent e)  { b.setBackground(C_PANEL); b.setForeground(C_WHITE); }
+            });
+            b.addActionListener(e -> action.run());
+            return b;
+        }
+
+        static JTextField textField(int cols) {
+            JTextField tf = new JTextField(cols); tf.setBackground(C_BG); tf.setForeground(C_WHITE); tf.setCaretColor(C_BLUE);
+            tf.setFont(F_BODY); tf.setBorder(BorderFactory.createCompoundBorder(BorderFactory.createLineBorder(C_BORDER, 1), BorderFactory.createEmptyBorder(8, 10, 8, 10)));
+            return tf;
+        }
+
+        static JPasswordField passField(int cols) {
+            JPasswordField pf = new JPasswordField(cols); pf.setBackground(C_BG); pf.setForeground(C_WHITE); pf.setCaretColor(C_BLUE);
+            pf.setFont(F_BODY); pf.setBorder(BorderFactory.createCompoundBorder(BorderFactory.createLineBorder(C_BORDER, 1), BorderFactory.createEmptyBorder(8, 10, 8, 10)));
+            return pf;
+        }
+
+        static JLabel label(String text, Font font, Color color) { JLabel l = new JLabel(text); l.setFont(font); l.setForeground(color); return l; }
+
+        static JScrollPane scroll(Component c) {
+            JScrollPane sp = new JScrollPane(c); sp.setBorder(BorderFactory.createLineBorder(C_BORDER, 1));
+            sp.getViewport().setBackground(C_BG); sp.getViewport().setOpaque(true); sp.setBackground(C_BG); sp.setOpaque(true); sp.getVerticalScrollBar().setUnitIncrement(16); 
+            return sp;
+        }
+
+        static JTextArea monoArea() {
+            JTextArea ta = new JTextArea(); ta.setBackground(C_BG); ta.setForeground(C_WHITE); ta.setFont(F_MONO);
+            ta.setEditable(false); ta.setLineWrap(false); ta.setOpaque(true); ta.setBorder(BorderFactory.createEmptyBorder(10, 12, 10, 12));
+            return ta;
+        }
+
+        static JPanel card() {
+            JPanel p = new JPanel(); p.setBackground(C_CARD); p.setOpaque(true);
+            p.setBorder(BorderFactory.createCompoundBorder(BorderFactory.createLineBorder(C_BORDER, 1), BorderFactory.createEmptyBorder(16, 16, 16, 16)));
+            return p;
+        }
+
+        static JPanel bg() { JPanel p = new JPanel(); p.setBackground(C_BG); p.setOpaque(true); return p; }
+        static JSeparator sep() { JSeparator s = new JSeparator(JSeparator.HORIZONTAL); s.setForeground(C_BORDER); s.setMaximumSize(new Dimension(Integer.MAX_VALUE, 1)); return s; }
+        static JLabel sectionLabel(String text) { JLabel l = new JLabel(text); l.setFont(new Font("SansSerif", Font.BOLD, 10)); l.setForeground(C_GREY); l.setBorder(BorderFactory.createEmptyBorder(14, 20, 4, 20)); l.setAlignmentX(Component.LEFT_ALIGNMENT); return l; }
+        static JComboBox<String> combo(String[] items) { JComboBox<String> cb = new JComboBox<>(items); cb.setBackground(C_BG); cb.setForeground(C_WHITE); cb.setFont(F_BODY); cb.setBorder(BorderFactory.createLineBorder(C_BORDER, 1)); return cb; }
+    }
+
+    // =========================================================================
+    //  MAIN APPLICATION FRAME
+    // =========================================================================
+    static class AppFrame extends JFrame {
+
+        private final CardLayout cards  = new CardLayout();
+        private final JPanel     center = new JPanel(cards);
+        private final ResultAnalyzer analyzer = new ResultAnalyzer();
+
+        private JLabel lblHomeExams    = new JLabel();
+        private JLabel lblHomeQCount   = new JLabel();
+        private JLabel lblHomeAttempts = new JLabel();
+        
+        private Exam currentAdminExam;
+        private JComboBox<Exam> teacherExamCombo;
+        private boolean isUpdatingCombo = false;
+        
+        private JLabel lblKpiQCount    = new JLabel();
+        private JLabel lblKpiAttempts  = new JLabel();
+        private JLabel lblKpiAvg       = new JLabel();
+        private JLabel lblKpiTop       = new JLabel();
+
+        private JPanel    studentResultsWrapper;
+        private JPanel    examLaunchWrapper;
+        private JPanel    liveMonitorWrapper;
+        private JTextArea classReportArea;
+        private JTextArea questionListArea;
+        
+        private Student   currentStudent;
+        private JLabel    greetLabel;
+        
+        private JTextField editTitleField;
+        private JTextField editDurField;
+        
+        private javax.swing.Timer monitorRefreshTimer;
+
+        AppFrame() {
+            super(APP_TITLE);
+            activeWindows.add(this); 
+            
+            setDefaultCloseOperation(JFrame.DISPOSE_ON_CLOSE); 
+            setSize(1050, 680);
+            setMinimumSize(new Dimension(900, 580));
+            setLocationRelativeTo(null);
+            
+            applyGlobalDefaults();
+            buildFrame();
+            updateGlobalStats(); 
+            setVisible(true);
+            
+            addWindowListener(new WindowAdapter() {
+                @Override public void windowClosed(WindowEvent e) {
+                    activeWindows.remove(AppFrame.this);
+                    if (activeWindows.isEmpty()) System.exit(0);
+                }
+            });
+        }
+
+        private void applyGlobalDefaults() {
+            UIManager.put("OptionPane.background",        C_CARD);
+            UIManager.put("OptionPane.messageForeground", C_WHITE);
+            UIManager.put("Panel.background",             C_CARD);
+            UIManager.put("Button.background",            C_CARD);
+            UIManager.put("Button.foreground",            C_WHITE);
+            UIManager.put("ComboBox.background",          C_BG);
+            UIManager.put("ComboBox.foreground",          C_WHITE);
+            UIManager.put("ComboBox.selectionBackground", C_BLUE);
+            UIManager.put("ComboBox.selectionForeground", C_WHITE);
+            UIManager.put("List.background",              C_CARD);
+            UIManager.put("List.foreground",              C_WHITE);
+            UIManager.put("TabbedPane.background",        C_PANEL);
+            UIManager.put("TabbedPane.foreground",        C_WHITE);
+            UIManager.put("TabbedPane.selected",          C_CARD);
+            UIManager.put("TabbedPane.contentAreaColor",  C_BG); 
+            UIManager.put("TabbedPane.selectedForeground",C_BLUE);
+            UIManager.put("TabbedPane.unselectedBackground", C_PANEL);
+        }
+
+        private void buildFrame() {
+            getContentPane().setBackground(C_BG);
+            setLayout(new BorderLayout());
+            add(buildHeader(),  BorderLayout.NORTH);
+            add(buildSidebar(), BorderLayout.WEST);
+
+            center.setBackground(C_BG);
+            center.add(buildHomePage(),         "home");
+            center.add(buildStudentLoginPage(), "studentLogin");
+            center.add(buildTeacherLoginPage(), "teacherLogin");
+            center.add(buildStudentDashPage(),  "studentDash");
+            center.add(buildTeacherDashPage(),  "teacherDash");
+            add(center, BorderLayout.CENTER);
+
+            show("home");
+        }
+
+        void show(String name) { 
+            cards.show(center, name); 
+            if(name.equals("teacherDash") && monitorRefreshTimer != null) {
+                monitorRefreshTimer.start();
+            } else if (monitorRefreshTimer != null) {
+                monitorRefreshTimer.stop();
+            }
+        }
+
+        public void updateGlobalStats() {
+            lblHomeExams.setText(String.valueOf(exams.size()));
+            int totalQ = 0; for(Exam e : exams) totalQ += e.getQuestions().size();
+            lblHomeQCount.setText(String.valueOf(totalQ));
+            lblHomeAttempts.setText(String.valueOf(resultLedger.size()));
+
+            if (examLaunchWrapper != null) updateExamLaunchPanel();
+            if (studentResultsWrapper != null) updateResultsPanel();
+            if (liveMonitorWrapper != null) updateLiveMonitorPanel();
+            
+            refreshTeacherDash();
+        }
+
+        private JPanel buildHeader() {
+            JPanel h = new JPanel(new BorderLayout());
+            h.setBackground(C_PANEL);
+            h.setPreferredSize(new Dimension(0, 52));
+            h.setBorder(BorderFactory.createCompoundBorder(
+                BorderFactory.createMatteBorder(0, 0, 1, 0, C_BORDER), BorderFactory.createEmptyBorder(0, 18, 0, 18)));
+            h.add(UI.label("[*] S-EXAM  |  Smart Exam Simulator & Academic Management System", F_HEADER, C_BLUE), BorderLayout.WEST);
+            h.add(UI.label("v8.1 SYNC", F_SMALL, C_GREY), BorderLayout.EAST);
+            return h;
+        }
+
+        private JPanel buildSidebar() {
+            JPanel s = new JPanel();
+            s.setBackground(C_PANEL);
+            s.setPreferredSize(new Dimension(210, 0));
+            s.setBorder(BorderFactory.createMatteBorder(0, 0, 0, 1, C_BORDER));
+            s.setLayout(new BoxLayout(s, BoxLayout.Y_AXIS));
+
+            s.add(Box.createVerticalStrut(10));
+            s.add(UI.sectionLabel("NAVIGATION"));
+            s.add(UI.navBtn("  Home",              () -> show("home")));
+            s.add(UI.navBtn("  Student Login",     () -> show("studentLogin")));
+            s.add(UI.navBtn("  Teacher Login",     () -> show("teacherLogin")));
+            
+            s.add(Box.createVerticalStrut(10));
+            s.add(UI.sep());
+            s.add(Box.createVerticalStrut(10));
+            s.add(UI.navBtn("  [+] Open New Window", () -> SwingUtilities.invokeLater(AppFrame::new)));
+            
+            s.add(Box.createVerticalGlue());
+            s.add(UI.sep());
+            s.add(UI.navBtn("  Exit Application",  () -> System.exit(0)));
+            s.add(Box.createVerticalStrut(8));
+            return s;
+        }
+
+        private JPanel buildHomePage() {
+            JPanel content = UI.bg();
+            content.setLayout(new BoxLayout(content, BoxLayout.Y_AXIS));
+            content.add(Box.createVerticalGlue()); 
+
+            JLabel hero = UI.label("Welcome to S-EXAM", new Font("SansSerif", Font.BOLD, 34), C_BLUE);
+            hero.setAlignmentX(Component.CENTER_ALIGNMENT);
+            JLabel sub  = UI.label("Live Local Sync Edition", new Font("SansSerif", Font.PLAIN, 15), C_GREY);
+            sub.setAlignmentX(Component.CENTER_ALIGNMENT);
+
+            content.add(hero);
+            content.add(Box.createVerticalStrut(6));
+            content.add(sub);
+            content.add(Box.createVerticalStrut(34));
+
+            JPanel row = new JPanel(new GridLayout(1, 3, 14, 0));
+            row.setBackground(C_BG);
+            row.setAlignmentX(Component.CENTER_ALIGNMENT);
+            row.setMaximumSize(new Dimension(800, 160)); 
+            row.add(homeCard("[ EXAMS ]",        "Strict Mode", "1-Attempt per student\nLocally synced."));
+            row.add(homeCard("[ ANALYTICS ]",    "Score Reports", "Instant results, grade\nand topic breakdown"));
+            row.add(homeCard("[ TEACHER TOOLS ]","Live Monitor", "Force close active exams\nManage database"));
+            content.add(row);
+            content.add(Box.createVerticalStrut(34));
+
+            JPanel btnRow = new JPanel(new FlowLayout(FlowLayout.CENTER, 16, 0));
+            btnRow.setBackground(C_BG);
+            btnRow.setAlignmentX(Component.CENTER_ALIGNMENT);
+            JButton sBtn = UI.primaryBtn("  Student Login  ", C_BLUE);
+            JButton tBtn = UI.primaryBtn("  Teacher Login  ", C_GREEN);
+            sBtn.setFont(new Font("SansSerif", Font.BOLD, 14));
+            tBtn.setFont(new Font("SansSerif", Font.BOLD, 14));
+            sBtn.addActionListener(e -> show("studentLogin"));
+            tBtn.addActionListener(e -> show("teacherLogin"));
+            btnRow.add(sBtn);
+            btnRow.add(tBtn);
+            content.add(btnRow);
+            content.add(Box.createVerticalStrut(34));
+
+            JPanel stats = new JPanel(new FlowLayout(FlowLayout.CENTER, 18, 0));
+            stats.setBackground(C_BG);
+            stats.setAlignmentX(Component.CENTER_ALIGNMENT);
+            stats.add(statChip("Total Exams", lblHomeExams));
+            stats.add(statChip("All Questions", lblHomeQCount));
+            stats.add(statChip("Saved Attempts",  lblHomeAttempts));
+            content.add(stats);
+            content.add(Box.createVerticalGlue());
+
+            JScrollPane sp = UI.scroll(content);
+            sp.setBorder(null);
+
+            JPanel finalPage = new JPanel(new BorderLayout());
+            finalPage.add(sp, BorderLayout.CENTER);
+            return finalPage;
+        }
+
+        private JPanel homeCard(String tag, String title, String desc) {
+            JPanel c = UI.card();
+            c.setLayout(new BoxLayout(c, BoxLayout.Y_AXIS));
+            JLabel tagL  = UI.label(tag,   F_SMALL, C_GREY); JLabel titL  = UI.label(title, F_TITLE, C_BLUE);
+            tagL.setAlignmentX(Component.CENTER_ALIGNMENT); titL.setAlignmentX(Component.CENTER_ALIGNMENT);
+            tagL.setHorizontalAlignment(SwingConstants.CENTER); titL.setHorizontalAlignment(SwingConstants.CENTER);
+            JLabel descL = UI.label("<html><div style='text-align: center;'>" + desc.replace("\n", "<br>") + "</div></html>", F_SMALL, C_GREY);
+            descL.setAlignmentX(Component.CENTER_ALIGNMENT); descL.setHorizontalAlignment(SwingConstants.CENTER); 
+            c.add(Box.createVerticalStrut(4)); c.add(tagL); c.add(Box.createVerticalStrut(8)); c.add(titL); c.add(Box.createVerticalStrut(8)); c.add(descL); c.add(Box.createVerticalStrut(4));
+            return c;
+        }
+
+        private JPanel statChip(String label, JLabel valLabel) {
+            JPanel c = UI.card();
+            c.setLayout(new BoxLayout(c, BoxLayout.Y_AXIS));
+            c.setPreferredSize(new Dimension(180, 95)); 
+            valLabel.setFont(new Font("SansSerif",Font.BOLD,22)); valLabel.setForeground(C_WHITE);
+            JLabel l = UI.label(label, F_SMALL, C_GREY);
+            valLabel.setAlignmentX(Component.CENTER_ALIGNMENT); l.setAlignmentX(Component.CENTER_ALIGNMENT);
+            valLabel.setHorizontalAlignment(SwingConstants.CENTER); l.setHorizontalAlignment(SwingConstants.CENTER);
+            c.add(Box.createVerticalStrut(6)); c.add(valLabel); c.add(Box.createVerticalStrut(2)); c.add(l); c.add(Box.createVerticalStrut(6));
+            return c;
+        }
+
+        private JPanel buildStudentLoginPage() {
+            JPanel page = UI.bg();
+            page.setLayout(new GridBagLayout()); 
+
+            JPanel form = UI.card();
+            form.setLayout(new BoxLayout(form, BoxLayout.Y_AXIS));
+
+            JLabel hd  = UI.label("Student Login", new Font("SansSerif",Font.BOLD,20), C_BLUE);
+            JLabel sub = UI.label("Enter your unique name to begin", F_SMALL, C_GREY);
+            hd.setAlignmentX(Component.CENTER_ALIGNMENT);
+            sub.setAlignmentX(Component.CENTER_ALIGNMENT);
+
+            JTextField nameField = UI.textField(30);
+            nameField.setMaximumSize(new Dimension(360, 40));
+            nameField.setAlignmentX(Component.CENTER_ALIGNMENT);
+
+            JLabel errLabel = UI.label("", F_SMALL, C_RED);
+            errLabel.setAlignmentX(Component.CENTER_ALIGNMENT);
+
+            JButton startBtn = UI.primaryBtn("  Access Dashboard ->  ", C_BLUE);
+            startBtn.setAlignmentX(Component.CENTER_ALIGNMENT);
+            startBtn.setFont(new Font("SansSerif",Font.BOLD,14));
+
+            Runnable doLogin = () -> {
+                String name = nameField.getText().trim();
+                try {
+                    if (name.isEmpty()) throw new IllegalArgumentException("Please enter your name.");
+                    currentStudent = new Student(name);
+                    errLabel.setText("");
+                    refreshStudentDash();
+                    show("studentDash");
+                    nameField.setText("");
+                } catch (IllegalArgumentException ex) {
+                    errLabel.setText("[!] " + ex.getMessage());
+                }
+            };
+
+            startBtn.addActionListener(e -> doLogin.run());
+            nameField.addActionListener(e -> doLogin.run());
+            
+            JLabel nameLbl = UI.label("Your Full Name:", F_SMALL, C_GREY);
+            nameLbl.setAlignmentX(Component.CENTER_ALIGNMENT);
+
+            form.add(Box.createVerticalStrut(18));
+            form.add(hd);
+            form.add(Box.createVerticalStrut(4));
+            form.add(sub);
+            form.add(Box.createVerticalStrut(22));
+            form.add(nameLbl);
+            form.add(Box.createVerticalStrut(5));
+            form.add(nameField);
+            form.add(Box.createVerticalStrut(6));
+            form.add(errLabel);
+            form.add(Box.createVerticalStrut(14));
+            form.add(startBtn);
+            form.add(Box.createVerticalStrut(18));
+
+            page.add(form);
+            return page;
+        }
+
+        private JPanel buildTeacherLoginPage() {
+            JPanel page = UI.bg();
+            page.setLayout(new GridBagLayout());
+
+            JPanel form = UI.card();
+            form.setLayout(new BoxLayout(form, BoxLayout.Y_AXIS));
+
+            JLabel hd  = UI.label("Teacher Login", new Font("SansSerif",Font.BOLD,20), C_GREEN);
+            JLabel sub = UI.label("Admin access only", F_SMALL, C_GREY);
+            hd.setAlignmentX(Component.CENTER_ALIGNMENT);
+            sub.setAlignmentX(Component.CENTER_ALIGNMENT);
+
+            JTextField    uField = UI.textField(30);
+            JPasswordField pField = UI.passField(30);
+            uField.setMaximumSize(new Dimension(360,40));
+            pField.setMaximumSize(new Dimension(360,40));
+            uField.setAlignmentX(Component.CENTER_ALIGNMENT);
+            pField.setAlignmentX(Component.CENTER_ALIGNMENT);
+
+            JLabel errLabel = UI.label("", F_SMALL, C_RED);
+            errLabel.setAlignmentX(Component.CENTER_ALIGNMENT);
+
+            JButton loginBtn = UI.primaryBtn("  Login ->  ", C_GREEN);
+            loginBtn.setAlignmentX(Component.CENTER_ALIGNMENT);
+            loginBtn.setFont(new Font("SansSerif",Font.BOLD,14));
+
+            loginBtn.addActionListener(e -> {
+                try {
+                    Teacher.authenticate(uField.getText().trim(), new String(pField.getPassword()));
+                    errLabel.setText("");
+                    updateGlobalStats(); 
+                    show("teacherDash");
+                    uField.setText("");
+                    pField.setText("");
+                } catch (AuthException ex) {
+                    errLabel.setText("[!] " + ex.getMessage());
+                }
+            });
+
+            JLabel hint = UI.label("Hint: username = admin   password = exam123", F_SMALL, C_GREY);
+            hint.setAlignmentX(Component.CENTER_ALIGNMENT);
+            
+            JLabel userLbl = UI.label("Username:", F_SMALL, C_GREY);
+            userLbl.setAlignmentX(Component.CENTER_ALIGNMENT);
+            JLabel passLbl = UI.label("Password:", F_SMALL, C_GREY);
+            passLbl.setAlignmentX(Component.CENTER_ALIGNMENT);
+
+            form.add(Box.createVerticalStrut(18));
+            form.add(hd);
+            form.add(Box.createVerticalStrut(4));
+            form.add(sub);
+            form.add(Box.createVerticalStrut(22));
+            form.add(userLbl);
+            form.add(Box.createVerticalStrut(5));
+            form.add(uField);
+            form.add(Box.createVerticalStrut(12));
+            form.add(passLbl);
+            form.add(Box.createVerticalStrut(5));
+            form.add(pField);
+            form.add(Box.createVerticalStrut(6));
+            form.add(errLabel);
+            form.add(Box.createVerticalStrut(14));
+            form.add(loginBtn);
+            form.add(Box.createVerticalStrut(10));
+            form.add(hint);
+            form.add(Box.createVerticalStrut(18));
+
+            page.add(form);
+            return page;
+        }
+
+        private JPanel buildStudentDashPage() {
+            JPanel page = UI.bg();
+            page.setLayout(new BorderLayout());
+
+            JPanel topBar = new JPanel(new BorderLayout());
+            topBar.setBackground(C_PANEL);
+            topBar.setBorder(BorderFactory.createCompoundBorder(
+                BorderFactory.createMatteBorder(0,0,1,0,C_BORDER),
+                BorderFactory.createEmptyBorder(10,18,10,18)));
+            greetLabel = UI.label("Welcome!", F_TITLE, C_WHITE);
+            JButton logoutBtn = UI.ghostBtn("Log Out");
+            logoutBtn.addActionListener(e -> { currentStudent=null; show("home"); });
+            topBar.add(greetLabel,  BorderLayout.WEST);
+            topBar.add(logoutBtn,   BorderLayout.EAST);
+            page.add(topBar, BorderLayout.NORTH);
+
+            JTabbedPane tabs = new JTabbedPane();
+            tabs.setBackground(C_PANEL);
+            tabs.setForeground(C_WHITE);
+            tabs.setFont(F_BTN);
+            tabs.addTab("  Instructions  ", buildInstructionsTab());
+            tabs.addTab("  Take Exam  ",    buildExamLaunchTab());
+            tabs.addTab("  My Results  ",   buildResultsTab());
+            page.add(tabs, BorderLayout.CENTER);
+
+            return page;
+        }
+
+        private void refreshStudentDash() {
+            if (greetLabel != null && currentStudent != null) {
+                int finished = 0;
+                for (Result r : resultLedger) if (r.getName().equalsIgnoreCase(currentStudent.getName())) finished++;
+                greetLabel.setText("Student: " + currentStudent.getName() + "   |   Completed Exams: " + finished);
+            }
+            updateExamLaunchPanel();
+            updateResultsPanel();
+        }
+
+        private JPanel buildInstructionsTab() {
+            JPanel p = UI.bg();
+            p.setLayout(new BorderLayout());
+            p.setBorder(BorderFactory.createEmptyBorder(14,14,14,14));
+            JTextArea ta = UI.monoArea();
+            ta.setText(
+                "EXAM INSTRUCTIONS & RULES\n" +
+                "=========================\n\n" +
+                " 1.  Select an exam from the 'Take Exam' tab.\n" +
+                " 2.  STRICT POLICY: You may only take each exam ONCE.\n" +
+                " 3.  The exam contains Multiple Choice Questions (MCQs).\n" +
+                " 4.  Each question has exactly 4 answer options.\n" +
+                " 5.  Click an option to select it. Selected = highlighted blue.\n" +
+                " 6.  Use PREV and NEXT to move between questions freely.\n" +
+                " 7.  Use SKIP to leave a question unanswered and move on.\n" +
+                " 8.  A countdown timer is shown at the top of the exam window.\n" +
+                " 9.  The exam AUTO-SUBMITS when the timer reaches zero.\n" +
+                "10.  Teachers are actively monitoring this session globally.\n" +
+                "11.  Click SUBMIT when ready to finish early.\n" +
+                "12.  Your score, grade, and topic analysis appear instantly.\n\n" +
+                " [!] Do NOT close the exam window during an active session.\n" +
+                " [v] Good luck!\n"
+            );
+            p.add(UI.scroll(ta), BorderLayout.CENTER);
+            return p;
+        }
+
+        private JPanel buildExamLaunchTab() {
+            examLaunchWrapper = UI.bg();
+            examLaunchWrapper.setLayout(new BorderLayout());
+            updateExamLaunchPanel();
+            return examLaunchWrapper;
+        }
+
+        private void updateExamLaunchPanel() {
+            if (examLaunchWrapper == null) return;
+            examLaunchWrapper.removeAll();
+
+            if (exams.isEmpty()) {
+                JLabel m = UI.label("No exams are currently available.", F_BODY, C_GREY);
+                m.setHorizontalAlignment(SwingConstants.CENTER);
+                examLaunchWrapper.add(m, BorderLayout.CENTER);
+            } else {
+                JPanel list = UI.bg();
+                list.setLayout(new BoxLayout(list, BoxLayout.Y_AXIS));
+                list.setBorder(BorderFactory.createEmptyBorder(20, 20, 20, 20));
+
+                for (Exam ex : exams) {
+                    boolean isCompleted = false;
+                    if(currentStudent != null) {
+                        for(Result r : resultLedger) {
+                            if(r.getName().equalsIgnoreCase(currentStudent.getName()) && r.getExamName().equals(ex.getTitle())) {
+                                isCompleted = true;
+                                break;
+                            }
+                        }
+                    }
+
+                    JPanel card = UI.card();
+                    card.setLayout(new BoxLayout(card, BoxLayout.Y_AXIS));
+                    card.setMaximumSize(new Dimension(600, 160));
+
+                    JLabel h = UI.label(ex.getTitle(), new Font("SansSerif",Font.BOLD,18), isCompleted ? C_GREY : C_WHITE);
+                    JLabel sub = UI.label(ex.getQuestions().size() + " questions    |    "
+                        + (ex.getDuration()/60) + " min " + (ex.getDuration()%60) + " sec", F_BODY, C_GREY);
+                    
+                    h.setAlignmentX(Component.CENTER_ALIGNMENT);
+                    sub.setAlignmentX(Component.CENTER_ALIGNMENT);
+
+                    JButton startBtn;
+                    if (isCompleted) {
+                        startBtn = UI.primaryBtn("  ALREADY COMPLETED  ", C_CARD.brighter());
+                        startBtn.setEnabled(false);
+                        startBtn.setForeground(C_GREY);
+                    } else {
+                        startBtn = UI.primaryBtn("  START EXAM  ", C_BLUE);
+                        startBtn.addActionListener(e -> launchExam(ex));
+                    }
+                    startBtn.setAlignmentX(Component.CENTER_ALIGNMENT);
+                    startBtn.setFont(new Font("SansSerif",Font.BOLD,14));
+
+                    card.add(Box.createVerticalStrut(14));
+                    card.add(h);
+                    card.add(Box.createVerticalStrut(10));
+                    card.add(sub);
+                    card.add(Box.createVerticalStrut(18));
+                    card.add(startBtn);
+                    card.add(Box.createVerticalStrut(14));
+
+                    list.add(card);
+                    list.add(Box.createVerticalStrut(15));
+                }
+
+                JPanel topAlign = UI.bg();
+                topAlign.setLayout(new BorderLayout());
+                topAlign.add(list, BorderLayout.NORTH);
+
+                JScrollPane sp = UI.scroll(topAlign);
+                sp.setBorder(null);
+                examLaunchWrapper.add(sp, BorderLayout.CENTER);
+            }
+
+            examLaunchWrapper.revalidate();
+            examLaunchWrapper.repaint();
+        }
+
+        private JPanel buildResultsTab() {
+            studentResultsWrapper = UI.bg();
+            studentResultsWrapper.setLayout(new BorderLayout());
+            updateResultsPanel();
+            return studentResultsWrapper;
+        }
+
+        private void updateResultsPanel() {
+            if (studentResultsWrapper == null) return;
+            studentResultsWrapper.removeAll();
+            studentResultsWrapper.setBorder(BorderFactory.createEmptyBorder(14,14,14,14));
+
+            if (currentStudent == null) {
+                JLabel m = UI.label("Please log in first.", F_BODY, C_GREY);
+                m.setHorizontalAlignment(SwingConstants.CENTER);
+                studentResultsWrapper.add(m, BorderLayout.CENTER);
+                return;
+            }
+
+            List<Result> mine = new ArrayList<>();
+            for (Result r : resultLedger)
+                if (r.getName().equalsIgnoreCase(currentStudent.getName())) mine.add(r);
+
+            if (mine.isEmpty()) {
+                JLabel m = UI.label("No results yet. Take your first exam!", F_BODY, C_GREY);
+                m.setHorizontalAlignment(SwingConstants.CENTER);
+                studentResultsWrapper.add(m, BorderLayout.CENTER);
+            } else {
+                JPanel list = UI.bg();
+                list.setLayout(new BoxLayout(list, BoxLayout.Y_AXIS));
+
+                JPanel header = new JPanel(new GridLayout(1, 4, 0, 0));
+                header.setBackground(C_PANEL);
+                header.setBorder(BorderFactory.createCompoundBorder(
+                    BorderFactory.createLineBorder(C_BORDER,1),
+                    BorderFactory.createEmptyBorder(8,12,8,12)));
+                header.setMaximumSize(new Dimension(Integer.MAX_VALUE, 36));
+                header.add(UI.label("Exam Name",F_BTN, C_GREY));
+                header.add(UI.label("Score",    F_BTN, C_GREY));
+                header.add(UI.label("Percent",  F_BTN, C_GREY));
+                header.add(UI.label("Grade",    F_BTN, C_GREY));
+                list.add(header);
+
+                for (int i = 0; i < mine.size(); i++) {
+                    Result r = mine.get(i);
+                    JPanel row = new JPanel(new GridLayout(1,4,0,0));
+                    row.setBackground(i%2==0 ? C_CARD : C_BG);
+                    row.setBorder(BorderFactory.createCompoundBorder(
+                        BorderFactory.createMatteBorder(0,1,1,1,C_BORDER),
+                        BorderFactory.createEmptyBorder(10,12,10,12)));
+                    row.setMaximumSize(new Dimension(Integer.MAX_VALUE, 42));
+                    Color pctColor = r.getPct()>=60 ? C_GREEN : C_RED;
+                    
+                    JLabel examLbl = UI.label(r.getExamName(), F_BODY, C_WHITE);
+                    examLbl.setToolTipText(r.getExamName());
+
+                    row.add(examLbl);
+                    row.add(UI.label(r.getScore()+" / "+r.getTotal(), F_BODY, C_WHITE));
+                    row.add(UI.label(String.format("%.1f%%",r.getPct()), F_BTN, pctColor));
+                    row.add(UI.label(analyzer.getGrade(r.getPct()), F_BODY, C_GREY));
+                    list.add(row);
+                }
+                studentResultsWrapper.add(UI.scroll(list), BorderLayout.CENTER);
+            }
+            studentResultsWrapper.revalidate();
+            studentResultsWrapper.repaint();
+        }
+
+        private void launchExam(Exam exam) {
+            if (exam.getQuestions().isEmpty()) {
+                JOptionPane.showMessageDialog(this, "This exam has no questions. Ask the teacher to add some.", "Empty Question Bank", JOptionPane.WARNING_MESSAGE);
+                return;
+            }
+            for(Result r : resultLedger) {
+                if(r.getName().equalsIgnoreCase(currentStudent.getName()) && r.getExamName().equals(exam.getTitle())) {
+                    JOptionPane.showMessageDialog(this, "You have already completed this exam.", "Locked", JOptionPane.ERROR_MESSAGE);
+                    return;
+                }
+            }
+            new ExamDialog(this, exam, currentStudent, analyzer).setVisible(true);
+        }
+
+        private JPanel buildTeacherDashPage() {
+            JPanel page = UI.bg();
+            page.setLayout(new BorderLayout());
+
+            JPanel topBar = new JPanel(new BorderLayout(10, 0));
+            topBar.setBackground(C_PANEL);
+            topBar.setBorder(BorderFactory.createCompoundBorder(
+                BorderFactory.createMatteBorder(0,0,1,0,C_BORDER),
+                BorderFactory.createEmptyBorder(10,18,10,18)));
+                
+            JPanel westTop = new JPanel(new FlowLayout(FlowLayout.LEFT, 10, 0));
+            westTop.setBackground(C_PANEL);
+            westTop.add(UI.label("Admin Panel", new Font("SansSerif",Font.BOLD,15), C_GREEN));
+            westTop.add(UI.label("  |  Managing Exam:", F_SMALL, C_GREY));
+            
+            teacherExamCombo = new JComboBox<>();
+            teacherExamCombo.setBackground(C_BG);
+            teacherExamCombo.setForeground(C_WHITE);
+            teacherExamCombo.setFont(F_BTN);
+            teacherExamCombo.addActionListener(e -> {
+                if (!isUpdatingCombo && teacherExamCombo.getSelectedItem() != null) {
+                    currentAdminExam = (Exam) teacherExamCombo.getSelectedItem();
+                    refreshTeacherDash();
+                }
+            });
+            westTop.add(teacherExamCombo);
+            topBar.add(westTop, BorderLayout.WEST);
+
+            JButton logoutBtn = UI.ghostBtn("Log Out");
+            logoutBtn.addActionListener(e -> show("home"));
+            topBar.add(logoutBtn, BorderLayout.EAST);
+            page.add(topBar, BorderLayout.NORTH);
+
+            JTabbedPane tabs = new JTabbedPane();
+            tabs.setBackground(C_PANEL);
+            tabs.setForeground(C_WHITE);
+            tabs.setFont(F_BTN);
+            tabs.addTab("  Analytics  ",     buildAnalyticsTab());
+            tabs.addTab("  Live Monitor  ",  buildLiveMonitorTab()); 
+            tabs.addTab("  Question Bank  ", buildQuestionBankTab());
+            tabs.addTab("  Add Question  ",  buildAddQuestionTab());
+            tabs.addTab("  Exam Management  ",buildSettingsTab());
+            page.add(tabs, BorderLayout.CENTER);
+            
+            monitorRefreshTimer = new javax.swing.Timer(2000, e -> updateLiveMonitorPanel());
+
+            return page;
+        }
+
+        private void rebuildTeacherExamCombo() {
+            isUpdatingCombo = true;
+            teacherExamCombo.removeAllItems();
+            for (Exam ex : exams) teacherExamCombo.addItem(ex);
+            
+            if (currentAdminExam != null && exams.contains(currentAdminExam)) {
+                teacherExamCombo.setSelectedItem(currentAdminExam);
+            } else if (!exams.isEmpty()) {
+                currentAdminExam = exams.get(0);
+                teacherExamCombo.setSelectedIndex(0);
+            } else {
+                currentAdminExam = null;
+            }
+            isUpdatingCombo = false;
+        }
+
+        private void refreshTeacherDash() {
+            rebuildTeacherExamCombo();
+            
+            if (currentAdminExam == null) {
+                lblKpiQCount.setText("0"); lblKpiAttempts.setText("0"); lblKpiAvg.setText("N/A"); lblKpiTop.setText("N/A");
+                if (classReportArea != null) classReportArea.setText("No exam selected.");
+                if (questionListArea != null) questionListArea.setText("No exam selected.");
+                if (editTitleField != null) editTitleField.setText("");
+                if (editDurField != null) editDurField.setText("");
+                return;
+            }
+
+            int currentAttempts = 0; double s=0, h=-1;
+            for(Result r : resultLedger) {
+                if (r.getExamName().equals(currentAdminExam.getTitle())) {
+                    currentAttempts++; s += r.getPct(); if (r.getPct() > h) h = r.getPct();
+                }
+            }
+
+            lblKpiQCount.setText(String.valueOf(currentAdminExam.getQuestions().size()));
+            lblKpiAttempts.setText(String.valueOf(currentAttempts));
+            lblKpiAvg.setText(currentAttempts == 0 ? "N/A" : String.format("%.1f%%", s/currentAttempts));
+            lblKpiTop.setText(currentAttempts == 0 ? "N/A" : String.format("%.1f%%", h));
+
+            if (editTitleField != null) editTitleField.setText(currentAdminExam.getTitle());
+            if (editDurField != null) editDurField.setText(String.valueOf(currentAdminExam.getDuration()));
+
+            refreshClassReport();
+            refreshQuestionList();
+        }
+
+        private JPanel kpiCard(String label, JLabel valLabel, Color accent) {
+            JPanel c = UI.card();
+            c.setLayout(new BoxLayout(c, BoxLayout.Y_AXIS));
+            valLabel.setFont(new Font("SansSerif",Font.BOLD,22)); valLabel.setForeground(accent);
+            JLabel lbl = UI.label(label, F_SMALL, C_GREY);
+            valLabel.setAlignmentX(Component.CENTER_ALIGNMENT); lbl.setAlignmentX(Component.CENTER_ALIGNMENT);
+            c.add(Box.createVerticalStrut(10)); c.add(valLabel); c.add(Box.createVerticalStrut(4)); c.add(lbl); c.add(Box.createVerticalStrut(10));
+            return c;
+        }
+
+        private JPanel buildAnalyticsTab() {
+            JPanel p = UI.bg();
+            p.setLayout(new BorderLayout(0,10));
+            p.setBorder(BorderFactory.createEmptyBorder(14,14,14,14));
+
+            JPanel kpiRow = new JPanel(new GridLayout(1,4,12,0));
+            kpiRow.setBackground(C_BG);
+            kpiRow.add(kpiCard("Exam Attempts",     lblKpiAttempts, C_BLUE));
+            kpiRow.add(kpiCard("Questions in Exam", lblKpiQCount,   C_GREEN));
+            kpiRow.add(kpiCard("Exam Average",      lblKpiAvg,      C_YELLOW));
+            kpiRow.add(kpiCard("Top Score",         lblKpiTop,      C_GREEN));
+            p.add(kpiRow, BorderLayout.NORTH);
+
+            classReportArea = UI.monoArea();
+            refreshClassReport();
+            p.add(UI.scroll(classReportArea), BorderLayout.CENTER);
+
+            JButton refreshBtn = UI.primaryBtn("  Refresh Report  ", C_BLUE);
+            refreshBtn.addActionListener(e -> refreshClassReport());
+            JPanel south = UI.bg();
+            south.setBorder(BorderFactory.createEmptyBorder(8,0,0,0));
+            south.add(refreshBtn);
+            p.add(south, BorderLayout.SOUTH);
+
+            return p;
+        }
+
+        private void refreshClassReport() {
+            if (classReportArea != null) {
+                classReportArea.setText(ReportGenerator.classReport(currentAdminExam));
+                classReportArea.setCaretPosition(0);
+            }
+        }
+
+        private JPanel buildLiveMonitorTab() {
+            liveMonitorWrapper = UI.bg();
+            liveMonitorWrapper.setLayout(new BorderLayout());
+            updateLiveMonitorPanel();
+            return liveMonitorWrapper;
+        }
+        
+        private void updateLiveMonitorPanel() {
+            if (liveMonitorWrapper == null) return;
+            liveMonitorWrapper.removeAll();
+            liveMonitorWrapper.setBorder(BorderFactory.createEmptyBorder(14,14,14,14));
+            
+            if (liveSessions.isEmpty()) {
+                JLabel m = UI.label("No students are currently taking an exam locally.", F_BODY, C_GREY);
+                m.setHorizontalAlignment(SwingConstants.CENTER);
+                liveMonitorWrapper.add(m, BorderLayout.CENTER);
+            } else {
+                JPanel list = UI.bg();
+                list.setLayout(new BoxLayout(list, BoxLayout.Y_AXIS));
+
+                JPanel header = new JPanel(new GridLayout(1, 4, 0, 0));
+                header.setBackground(C_PANEL);
+                header.setBorder(BorderFactory.createCompoundBorder(
+                    BorderFactory.createLineBorder(C_BORDER,1), BorderFactory.createEmptyBorder(8,12,8,12)));
+                header.setMaximumSize(new Dimension(Integer.MAX_VALUE, 36));
+                header.add(UI.label("Student Name", F_BTN, C_GREY));
+                header.add(UI.label("Active Exam",   F_BTN, C_GREY));
+                header.add(UI.label("Time Left",    F_BTN, C_GREY));
+                header.add(UI.label("Action",       F_BTN, C_GREY));
+                list.add(header);
+                
+                for(int i = 0; i < liveSessions.size(); i++) {
+                    ExamDialog session = liveSessions.get(i);
+                    JPanel row = new JPanel(new GridLayout(1,4,0,0));
+                    row.setBackground(i%2==0 ? C_CARD : C_BG);
+                    row.setBorder(BorderFactory.createCompoundBorder(
+                        BorderFactory.createMatteBorder(0,1,1,1,C_BORDER), BorderFactory.createEmptyBorder(10,12,10,12)));
+                    row.setMaximumSize(new Dimension(Integer.MAX_VALUE, 46));
+                    
+                    row.add(UI.label(session.student.getName(), F_BODY, C_WHITE));
+                    row.add(UI.label(session.exam.getTitle(), F_BODY, C_WHITE));
+                    
+                    int t = session.timeLeft;
+                    int m = t / 60, s = t % 60;
+                    Color tColor = t <= 30 ? C_RED : C_GREEN;
+                    row.add(UI.label(String.format("%02d:%02d", m, s), F_TIMER, tColor));
+                    
+                    JPanel btnPanel = new JPanel(new FlowLayout(FlowLayout.LEFT, 0, 0));
+                    btnPanel.setOpaque(false);
+                    JButton forceBtn = UI.primaryBtn(" Force Submit ", C_RED);
+                    forceBtn.setFont(new Font("SansSerif", Font.BOLD, 11));
+                    forceBtn.setBorder(BorderFactory.createEmptyBorder(6,12,6,12));
+                    
+                    forceBtn.addActionListener(e -> {
+                        session.forceSubmitFromTeacher();
+                        updateLiveMonitorPanel();
+                    });
+                    
+                    btnPanel.add(forceBtn);
+                    row.add(btnPanel);
+                    
+                    list.add(row);
+                }
+                liveMonitorWrapper.add(UI.scroll(list), BorderLayout.CENTER);
+            }
+            liveMonitorWrapper.revalidate();
+            liveMonitorWrapper.repaint();
+        }
+
+        private JPanel buildQuestionBankTab() {
+            JPanel p = UI.bg();
+            p.setLayout(new BorderLayout(0,10));
+            p.setBorder(BorderFactory.createEmptyBorder(14,14,14,14));
+
+            questionListArea = UI.monoArea();
+            p.add(UI.scroll(questionListArea), BorderLayout.CENTER);
+
+            JPanel south = new JPanel(new FlowLayout(FlowLayout.LEFT, 10, 0));
+            south.setBackground(C_BG);
+            south.add(UI.label("Filter by difficulty:", F_SMALL, C_GREY));
+            JComboBox<String> filter = UI.combo(new String[]{"All","Easy","Medium","Hard"});
+            filter.addActionListener(e -> refreshQuestionList((String)filter.getSelectedItem()));
+            south.add(filter);
+
+            JButton delBtn = UI.primaryBtn("  Delete Last Question  ", C_RED);
+            delBtn.addActionListener(e -> {
+                if (currentAdminExam == null || currentAdminExam.getQuestions().isEmpty()) {
+                    JOptionPane.showMessageDialog(this, "No questions to delete.", "Empty", JOptionPane.WARNING_MESSAGE);
+                    return;
+                }
+                int ok = JOptionPane.showConfirmDialog(this, "Delete the last question in this exam?", "Confirm Delete", JOptionPane.YES_NO_OPTION);
+                if (ok == JOptionPane.YES_OPTION) {
+                    List<Question> qs = currentAdminExam.getQuestions();
+                    qs.remove(qs.size()-1);
+                    saveDatabase(); 
+                }
+            });
+            south.add(delBtn);
+            p.add(south, BorderLayout.SOUTH);
+            return p;
+        }
+
+        private void refreshQuestionList() { refreshQuestionList("All"); }
+
+        private void refreshQuestionList(String diff) {
+            if (questionListArea == null) return;
+            if (currentAdminExam == null) {
+                questionListArea.setText("No exam selected.");
+                return;
+            }
+            StringBuilder sb = new StringBuilder();
+            int num = 1;
+            for (Question q : currentAdminExam.getQuestions()) {
+                if (!"All".equals(diff) && !q.getDifficulty().equals(diff)) continue;
+                sb.append(String.format("Q%-2d  [%s] [%s]%n", num++, q.getDifficulty(), q.getTopic()));
+                sb.append("     ").append(q.getText()).append("\n");
+                String[] opts = q.getOptions();
+                for (int i=0; i<opts.length; i++) {
+                    sb.append("     ").append((char)('A'+i)).append(".  ").append(opts[i]);
+                    if (i == q.getAnswerIndex()) sb.append("  <-- CORRECT");
+                    sb.append("\n");
+                }
+                sb.append("\n");
+            }
+            if (sb.length()==0) sb.append("  No questions match the selected filter.");
+            questionListArea.setText(sb.toString());
+            questionListArea.setCaretPosition(0);
+        }
+
+        private JPanel buildAddQuestionTab() {
+            JPanel page = UI.bg();
+            page.setLayout(new GridBagLayout());
+
+            JPanel form = UI.card();
+            form.setLayout(new BoxLayout(form, BoxLayout.Y_AXIS));
+
+            JLabel hd = UI.label("Add Question to Current Exam", new Font("SansSerif",Font.BOLD,18), C_GREEN);
+            hd.setAlignmentX(Component.CENTER_ALIGNMENT);
+
+            JTextField tfQ     = UI.textField(44); tfQ.setMaximumSize(new Dimension(540,38));     tfQ.setAlignmentX(Component.CENTER_ALIGNMENT);
+            JTextField tfA     = UI.textField(44); tfA.setMaximumSize(new Dimension(540,38));     tfA.setAlignmentX(Component.CENTER_ALIGNMENT);
+            JTextField tfB     = UI.textField(44); tfB.setMaximumSize(new Dimension(540,38));     tfB.setAlignmentX(Component.CENTER_ALIGNMENT);
+            JTextField tfC     = UI.textField(44); tfC.setMaximumSize(new Dimension(540,38));     tfC.setAlignmentX(Component.CENTER_ALIGNMENT);
+            JTextField tfD     = UI.textField(44); tfD.setMaximumSize(new Dimension(540,38));     tfD.setAlignmentX(Component.CENTER_ALIGNMENT);
+            JTextField tfTopic = UI.textField(44); tfTopic.setMaximumSize(new Dimension(540,38)); tfTopic.setAlignmentX(Component.CENTER_ALIGNMENT);
+
+            JComboBox<String> cbCorrect = UI.combo(new String[]{"A (Option 1)","B (Option 2)","C (Option 3)","D (Option 4)"});
+            JComboBox<String> cbDiff = UI.combo(new String[]{"Easy","Medium","Hard"});
+            cbCorrect.setMaximumSize(new Dimension(540,38)); cbCorrect.setAlignmentX(Component.CENTER_ALIGNMENT);
+            cbDiff.setMaximumSize(new Dimension(540,38));    cbDiff.setAlignmentX(Component.CENTER_ALIGNMENT);
+
+            JLabel errL = UI.label("", F_SMALL, C_RED);
+            errL.setAlignmentX(Component.CENTER_ALIGNMENT);
+
+            JButton addBtn = UI.primaryBtn("  Add Question  ", C_GREEN);
+            addBtn.setAlignmentX(Component.CENTER_ALIGNMENT);
+
+            addBtn.addActionListener(e -> {
+                if (currentAdminExam == null) {
+                    errL.setText("[!] Please select or create an exam first.");
+                    return;
+                }
+                try {
+                    String qText = tfQ.getText().trim();
+                    String optA  = tfA.getText().trim();
+                    String optB  = tfB.getText().trim();
+                    String optC  = tfC.getText().trim();
+                    String optD  = tfD.getText().trim();
+                    String topic = tfTopic.getText().trim();
+                    if (qText.isEmpty()||optA.isEmpty()||optB.isEmpty()||optC.isEmpty()||optD.isEmpty()||topic.isEmpty())
+                        throw new IllegalArgumentException("All fields are required.");
+
+                    currentAdminExam.getQuestions().add(new Question(
+                        qText, new String[]{optA,optB,optC,optD},
+                        cbCorrect.getSelectedIndex(), (String)cbDiff.getSelectedItem(), topic));
+                        
+                    saveDatabase(); 
+
+                    tfQ.setText(""); tfA.setText(""); tfB.setText("");
+                    tfC.setText(""); tfD.setText(""); tfTopic.setText("");
+                    errL.setText("");
+                    JOptionPane.showMessageDialog(this, "Question added to " + currentAdminExam.getTitle(),"Added", JOptionPane.INFORMATION_MESSAGE);
+                } catch (IllegalArgumentException ex) {
+                    errL.setText("[!] " + ex.getMessage());
+                }
+            });
+
+            form.add(Box.createVerticalStrut(12));
+            form.add(hd);
+            form.add(Box.createVerticalStrut(14));
+            addRow(form, "Question Text:",  tfQ);
+            addRow(form, "Option A:",       tfA);
+            addRow(form, "Option B:",       tfB);
+            addRow(form, "Option C:",       tfC);
+            addRow(form, "Option D:",       tfD);
+            addRow(form, "Topic:",          tfTopic);
+            addRow(form, "Correct Answer:", cbCorrect);
+            addRow(form, "Difficulty:",     cbDiff);
+            form.add(Box.createVerticalStrut(6));
+            form.add(errL);
+            form.add(Box.createVerticalStrut(10));
+            form.add(addBtn);
+            form.add(Box.createVerticalStrut(14));
+
+            page.add(form);
+            
+            JPanel topAlign = UI.bg();
+            topAlign.setLayout(new BorderLayout());
+            topAlign.add(page, BorderLayout.NORTH);
+            JScrollPane scrollPane = UI.scroll(topAlign);
+            scrollPane.setBorder(null);
+            JPanel wrap = new JPanel(new BorderLayout());
+            wrap.add(scrollPane, BorderLayout.CENTER);
+            return wrap;
+        }
+
+        private void addRow(JPanel parent, String label, JComponent field) {
+            JLabel l = UI.label(label, F_SMALL, C_GREY);
+            l.setAlignmentX(Component.CENTER_ALIGNMENT);
+            field.setAlignmentX(Component.CENTER_ALIGNMENT);
+            parent.add(l);
+            parent.add(Box.createVerticalStrut(3));
+            parent.add(field);
+            parent.add(Box.createVerticalStrut(8));
+        }
+
+        private JPanel buildSettingsTab() {
+            JPanel page = UI.bg();
+            page.setLayout(new GridBagLayout());
+
+            JPanel form = UI.card();
+            form.setLayout(new BoxLayout(form, BoxLayout.Y_AXIS));
+
+            JLabel hd1 = UI.label("Edit Selected Exam", new Font("SansSerif",Font.BOLD,18), C_BLUE);
+            hd1.setAlignmentX(Component.CENTER_ALIGNMENT);
+            
+            editTitleField = UI.textField(20);
+            editTitleField.setMaximumSize(new Dimension(360, 38));
+            editTitleField.setAlignmentX(Component.CENTER_ALIGNMENT);
+
+            editDurField = UI.textField(10);
+            editDurField.setMaximumSize(new Dimension(360,38));
+            editDurField.setAlignmentX(Component.CENTER_ALIGNMENT);
+
+            JButton saveBtn = UI.primaryBtn("  Save Changes  ", C_BLUE);
+            saveBtn.setAlignmentX(Component.CENTER_ALIGNMENT);
+            saveBtn.addActionListener(e -> {
+                if(currentAdminExam == null) return;
+                try {
+                    int secs = Integer.parseInt(editDurField.getText().trim());
+                    if (secs < 30) throw new NumberFormatException();
+                    String newTitle = editTitleField.getText().trim();
+                    if(newTitle.isEmpty()) throw new IllegalArgumentException("Title cannot be empty.");
+                    
+                    String oldTitle = currentAdminExam.getTitle();
+                    currentAdminExam.setDuration(secs);
+                    currentAdminExam.setTitle(newTitle);
+                    
+                    for(Result r : resultLedger) {
+                        if(r.getExamName().equals(oldTitle)) r.setExamName(newTitle);
+                    }
+                    saveDatabase(); 
+                    JOptionPane.showMessageDialog(this, "Exam settings saved successfully.", "Saved", JOptionPane.INFORMATION_MESSAGE);
+                } catch (NumberFormatException ex) {
+                    JOptionPane.showMessageDialog(this, "Enter a valid duration.", "Error", JOptionPane.ERROR_MESSAGE);
+                } catch (Exception ex) {
+                    JOptionPane.showMessageDialog(this, ex.getMessage(), "Error", JOptionPane.ERROR_MESSAGE);
+                }
+            });
+
+            JLabel hd2 = UI.label("Create New Exam", new Font("SansSerif",Font.BOLD,18), C_GREEN);
+            hd2.setAlignmentX(Component.CENTER_ALIGNMENT);
+            JTextField newTitleField = UI.textField(20);
+            newTitleField.setMaximumSize(new Dimension(360, 38));
+            newTitleField.setAlignmentX(Component.CENTER_ALIGNMENT);
+            JTextField newDurField = UI.textField(10);
+            newDurField.setMaximumSize(new Dimension(360,38));
+            newDurField.setAlignmentX(Component.CENTER_ALIGNMENT);
+            
+            JButton createBtn = UI.primaryBtn("  Create Exam  ", C_GREEN);
+            createBtn.setAlignmentX(Component.CENTER_ALIGNMENT);
+            createBtn.addActionListener(e -> {
+                try {
+                    int secs = Integer.parseInt(newDurField.getText().trim());
+                    if (secs < 30) throw new NumberFormatException();
+                    String title = newTitleField.getText().trim();
+                    if(title.isEmpty()) throw new IllegalArgumentException("Title cannot be empty.");
+                    
+                    Exam newExam = new Exam(title, secs);
+                    exams.add(newExam);
+                    currentAdminExam = newExam; 
+                    
+                    newTitleField.setText("");
+                    newDurField.setText("");
+                    saveDatabase(); 
+                    JOptionPane.showMessageDialog(this, "Exam created successfully.", "Created", JOptionPane.INFORMATION_MESSAGE);
+                } catch (Exception ex) {
+                    JOptionPane.showMessageDialog(this, "Error: " + ex.getMessage(), "Error", JOptionPane.ERROR_MESSAGE);
+                }
+            });
+
+            JLabel hd3 = UI.label("Danger Zone", new Font("SansSerif",Font.BOLD,18), C_RED);
+            hd3.setAlignmentX(Component.CENTER_ALIGNMENT);
+
+            JButton delExamBtn = UI.primaryBtn(" Delete Selected Exam ", C_RED);
+            delExamBtn.setAlignmentX(Component.CENTER_ALIGNMENT);
+            delExamBtn.addActionListener(e -> {
+                if (currentAdminExam == null) return;
+                int ok = JOptionPane.showConfirmDialog(this,
+                    "Delete '" + currentAdminExam.getTitle() + "'?\nThis will remove it from the system entirely.",
+                    "Confirm Delete", JOptionPane.YES_NO_OPTION, JOptionPane.WARNING_MESSAGE);
+                if (ok == JOptionPane.YES_OPTION) {
+                    exams.remove(currentAdminExam);
+                    saveDatabase();
+                }
+            });
+            
+            JButton resetBtn = UI.primaryBtn(" Clear Selected Exam Results ", C_RED);
+            resetBtn.setAlignmentX(Component.CENTER_ALIGNMENT);
+            resetBtn.addActionListener(e -> {
+                if (currentAdminExam == null) return;
+                int ok = JOptionPane.showConfirmDialog(this,
+                    "Delete ALL student results for '" + currentAdminExam.getTitle() + "'?\nContinue?",
+                    "Confirm Reset", JOptionPane.YES_NO_OPTION, JOptionPane.WARNING_MESSAGE);
+                if (ok == JOptionPane.YES_OPTION) {
+                    resultLedger.removeIf(r -> r.getExamName().equals(currentAdminExam.getTitle()));
+                    saveDatabase(); 
+                    System.gc(); 
+                    JOptionPane.showMessageDialog(this, "Results cleared.","Reset Done", JOptionPane.INFORMATION_MESSAGE);
+                }
+            });
+            
+            form.add(Box.createVerticalStrut(18));
+            form.add(hd1);
+            form.add(Box.createVerticalStrut(14));
+            addRow(form, "Exam Title:", editTitleField);
+            addRow(form, "Duration (seconds):", editDurField);
+            form.add(Box.createVerticalStrut(8));
+            form.add(saveBtn);
+            form.add(Box.createVerticalStrut(24));
+            form.add(UI.sep());
+            form.add(Box.createVerticalStrut(24));
+            form.add(hd2);
+            form.add(Box.createVerticalStrut(14));
+            addRow(form, "New Exam Title:", newTitleField);
+            addRow(form, "Duration (seconds):", newDurField);
+            form.add(Box.createVerticalStrut(8));
+            form.add(createBtn);
+            form.add(Box.createVerticalStrut(24));
+            form.add(UI.sep());
+            form.add(Box.createVerticalStrut(24));
+            form.add(hd3);
+            form.add(Box.createVerticalStrut(14));
+            form.add(delExamBtn);
+            form.add(Box.createVerticalStrut(10));
+            form.add(resetBtn);
+            form.add(Box.createVerticalStrut(18));
+
+            page.add(form);
+            JPanel topAlign = UI.bg();
+            topAlign.setLayout(new BorderLayout());
+            topAlign.add(page, BorderLayout.NORTH);
+            JScrollPane scrollPane = UI.scroll(topAlign);
+            scrollPane.setBorder(null);
+            JPanel wrap = new JPanel(new BorderLayout());
+            wrap.add(scrollPane);
+            return wrap;
+        }
+    }
+
+    // =========================================================================
+    //  EXAM DIALOG  --- Active Session
+    // =========================================================================
+    static class ExamDialog extends JDialog {
+
+        private final Exam           exam;
+        private final List<Question> questions;
+        private final Student        student;
+        private final ResultAnalyzer analyzer;
+        private final int[]          answers;
+        private int                  current = 0;
+
+        private JLabel    timerLabel;
+        private JLabel    progressLabel;
+        private JLabel    qInfoLabel;
+        private JLabel    questionText;
+        private JButton[] optBtns;
+        
+        private JButton   prevBtn, skipBtn, nextBtn, submitBtn, reviewBtn;
+
+        private Thread             timerThread;
+        private volatile int       timeLeft;
+        private volatile boolean   examDone = false;
+        private final AppFrame     parentRef;
+
+        ExamDialog(AppFrame parent, Exam exam, Student s, ResultAnalyzer az) {
+            // FIX: Using Document Modality instead of Application Modality (true).
+            // This perfectly freezes the Student's AppFrame, but allows the Teacher's AppFrame to remain active!
+            super(parent, exam.getTitle() + " - Live Session", Dialog.ModalityType.DOCUMENT_MODAL); 
+            this.parentRef = parent;
+            this.exam      = exam;
+            this.questions = exam.getQuestions();
+            this.student   = s;
+            this.analyzer  = az;
+            this.answers   = new int[questions.size()];
+            Arrays.fill(answers, -1);
+            this.timeLeft  = exam.getDuration();
+
+            liveSessions.add(this);
+
+            buildUI();
+            startTimer();
+            setSize(760, 540);
+            setResizable(false);
+            setLocationRelativeTo(parent);
+            
+            addWindowListener(new WindowAdapter() {
+                @Override public void windowClosing(WindowEvent e) {
+                    forceSubmitFromTeacher(); 
+                }
+            });
+        }
+
+        public void forceSubmitFromTeacher() {
+            if(!examDone) {
+                SwingUtilities.invokeLater(() -> {
+                    JOptionPane.showMessageDialog(this,
+                        "Your session was forcefully closed by the Administrator.",
+                        "Session Terminated", JOptionPane.WARNING_MESSAGE);
+                    finishExam();
+                });
+            }
+        }
+
+        private void buildUI() {
+            getContentPane().setBackground(C_BG);
+            setLayout(new BorderLayout(0,0));
+
+            JPanel top = new JPanel(new BorderLayout(10,0));
+            top.setBackground(C_PANEL);
+            top.setBorder(BorderFactory.createCompoundBorder(
+                BorderFactory.createMatteBorder(0,0,1,0,C_BORDER),
+                BorderFactory.createEmptyBorder(12,18,12,18)));
+
+            qInfoLabel    = UI.label("Q 1 of " + questions.size(), F_QNUM, C_GREY);
+            timerLabel    = UI.label("05:00", F_TIMER, C_GREEN);
+            timerLabel.setHorizontalAlignment(SwingConstants.CENTER);
+            progressLabel = UI.label("Answered: 0 / " + questions.size(), F_SMALL, C_GREY);
+            progressLabel.setHorizontalAlignment(SwingConstants.RIGHT);
+
+            top.add(qInfoLabel,    BorderLayout.WEST);
+            top.add(timerLabel,    BorderLayout.CENTER);
+            top.add(progressLabel, BorderLayout.EAST);
+            add(top, BorderLayout.NORTH);
+
+            JPanel qPanel = new JPanel();
+            qPanel.setBackground(C_CARD);
+            qPanel.setLayout(new BoxLayout(qPanel, BoxLayout.Y_AXIS));
+            qPanel.setBorder(BorderFactory.createEmptyBorder(22,28,14,28));
+
+            questionText = new JLabel("<html>Loading...</html>");
+            questionText.setFont(new Font("SansSerif",Font.BOLD,15));
+            questionText.setForeground(C_WHITE);
+            questionText.setBorder(BorderFactory.createEmptyBorder(0,0,18,0));
+            questionText.setAlignmentX(Component.LEFT_ALIGNMENT);
+            qPanel.add(questionText);
+
+            optBtns = new JButton[4];
+            String[] alpha = {"A","B","C","D"};
+            for (int i = 0; i < 4; i++) {
+                final int idx = i;
+                JButton btn = new JButton();
+                btn.setFont(new Font("SansSerif",Font.PLAIN,14));
+                btn.setFocusPainted(false);
+                btn.setHorizontalAlignment(SwingConstants.LEFT);
+                btn.setCursor(Cursor.getPredefinedCursor(Cursor.HAND_CURSOR));
+                btn.setOpaque(true);
+                btn.setContentAreaFilled(true);
+                styleOption(btn, false);
+                btn.addActionListener(e -> {
+                    if (!examDone) {
+                        answers[current] = idx;
+                        renderQuestion(current);
+                    }
+                });
+                btn.setAlignmentX(Component.LEFT_ALIGNMENT);
+                btn.setMaximumSize(new Dimension(Integer.MAX_VALUE, 52));
+                qPanel.add(Box.createVerticalStrut(8));
+                qPanel.add(btn);
+                optBtns[i] = btn;
+            }
+            add(qPanel, BorderLayout.CENTER);
+
+            JPanel nav = new JPanel(new BorderLayout(0,0));
+            nav.setBackground(C_PANEL);
+            nav.setBorder(BorderFactory.createCompoundBorder(
+                BorderFactory.createMatteBorder(1,0,0,0,C_BORDER),
+                BorderFactory.createEmptyBorder(12,18,12,18)));
+
+            JPanel left = new JPanel(new FlowLayout(FlowLayout.LEFT,10,0));
+            left.setBackground(C_PANEL);
+            prevBtn = navBtn("< Prev", C_CARD);
+            skipBtn = navBtn("Skip ->", C_YELLOW);
+            skipBtn.setForeground(C_BG);
+            prevBtn.addActionListener(e -> navigate(-1));
+            skipBtn.addActionListener(e -> { answers[current]=-1; navigate(1); });
+            left.add(prevBtn); left.add(skipBtn);
+
+            JPanel right = new JPanel(new FlowLayout(FlowLayout.RIGHT,10,0));
+            right.setBackground(C_PANEL);
+            nextBtn   = navBtn("Next >",  C_CARD);
+            reviewBtn = navBtn("Review",  C_BLUE);
+            submitBtn = navBtn("Submit",  C_GREEN);
+            nextBtn.addActionListener(e -> navigate(1));
+            reviewBtn.addActionListener(e -> showReview());
+            submitBtn.addActionListener(e -> confirmSubmit());
+            right.add(nextBtn); right.add(reviewBtn); right.add(submitBtn);
+
+            nav.add(left,  BorderLayout.WEST);
+            nav.add(right, BorderLayout.EAST);
+            add(nav, BorderLayout.SOUTH);
+
+            renderQuestion(0);
+        }
+
+        private void styleOption(JButton btn, boolean selected) {
+            if (selected) {
+                btn.setBackground(C_SELBG);
+                btn.setForeground(Color.WHITE);
+                btn.setBorder(BorderFactory.createCompoundBorder(
+                    BorderFactory.createLineBorder(C_SELBDR, 2),
+                    BorderFactory.createEmptyBorder(12,16,12,16)));
+            } else {
+                btn.setBackground(new Color(28, 36, 50));
+                btn.setForeground(new Color(220,230,245));
+                btn.setBorder(BorderFactory.createCompoundBorder(
+                    BorderFactory.createLineBorder(C_BORDER, 1),
+                    BorderFactory.createEmptyBorder(13,17,13,17)));
+            }
+        }
+
+        private JButton navBtn(String text, Color bg) {
+            JButton b = new JButton(text);
+            b.setBackground(bg);
+            b.setForeground(C_WHITE);
+            b.setFont(F_BTN);
+            b.setFocusPainted(false);
+            b.setOpaque(true);
+            b.setCursor(Cursor.getPredefinedCursor(Cursor.HAND_CURSOR));
+            b.setBorder(BorderFactory.createCompoundBorder(
+                BorderFactory.createLineBorder(C_BORDER,1),
+                BorderFactory.createEmptyBorder(9,18,9,18)));
+            Color hov = bg.brighter();
+            b.addMouseListener(new MouseAdapter() {
+                public void mouseEntered(MouseEvent e) { b.setBackground(hov); }
+                public void mouseExited (MouseEvent e) { b.setBackground(bg);  }
+            });
+            return b;
+        }
+
+        private void renderQuestion(int idx) {
+            if (idx < 0 || idx >= questions.size()) return;
+            current = idx;
+            Question q = questions.get(idx);
+
+            qInfoLabel.setText("Q " + (idx+1) + " of " + questions.size()
+                + "    [" + q.getDifficulty() + "]    [" + q.getTopic() + "]");
+            questionText.setText("<html><body style='width:660px'><b>"
+                + (idx+1) + ".  " + q.getText() + "</b></body></html>");
+
+            String[] opts  = q.getOptions();
+            String[] alpha = {"A","B","C","D"};
+            for (int i = 0; i < 4; i++) {
+                optBtns[i].setText("   " + alpha[i] + ".   " + opts[i]);
+                styleOption(optBtns[i], answers[idx] == i);
+            }
+
+            int answered = 0;
+            for (int a : answers) if (a != -1) answered++;
+            progressLabel.setText("Answered: " + answered + " / " + questions.size());
+            
+            if (prevBtn != null) prevBtn.setEnabled(idx > 0);
+            if (nextBtn != null) {
+                if (idx == questions.size() - 1) {
+                    nextBtn.setVisible(false);
+                } else {
+                    nextBtn.setVisible(true);
+                }
+            }
+        }
+
+        private void navigate(int delta) {
+            int next = current + delta;
+            if (next >= 0 && next < questions.size()) renderQuestion(next);
+        }
+
+        private void showReview() {
+            StringBuilder sb = new StringBuilder();
+            sb.append("ANSWER REVIEW\n=============\n\n");
+            String[] alpha = {"A","B","C","D"};
+            for (int i = 0; i < questions.size(); i++) {
+                sb.append(String.format("Q%-2d: ", i+1));
+                if (answers[i] == -1) {
+                    sb.append("[SKIPPED / UNANSWERED]");
+                } else {
+                    sb.append("Selected  " + alpha[answers[i]]
+                        + "  ->  " + questions.get(i).getOptions()[answers[i]]);
+                }
+                sb.append("\n");
+            }
+            JTextArea ta = UI.monoArea();
+            ta.setText(sb.toString());
+            ta.setPreferredSize(new Dimension(500,360));
+            JOptionPane.showMessageDialog(this, UI.scroll(ta),
+                "Review Your Answers", JOptionPane.PLAIN_MESSAGE);
+        }
+
+        private void confirmSubmit() {
+            int skipped = 0;
+            for (int a : answers) if (a == -1) skipped++;
+            String msg = skipped > 0
+                ? skipped + " question(s) are unanswered.\nSubmit anyway?"
+                : "Submit the exam now?";
+            int res = JOptionPane.showConfirmDialog(this, msg,
+                "Confirm Submit", JOptionPane.YES_NO_OPTION);
+            if (res == JOptionPane.YES_OPTION) finishExam();
+        }
+
+        private void startTimer() {
+            timerThread = new Thread(() -> {
+                while (timeLeft > 0 && !examDone) {
+                    final int t = timeLeft;
+                    SwingUtilities.invokeLater(() -> {
+                        int m = t / 60, s = t % 60;
+                        timerLabel.setText(String.format("%02d:%02d", m, s));
+                        if      (t <= 30) timerLabel.setForeground(C_RED);
+                        else if (t <= 60) timerLabel.setForeground(C_YELLOW);
+                        else              timerLabel.setForeground(C_GREEN);
+                    });
+                    timeLeft--;
+                    try { Thread.sleep(1000); } catch (InterruptedException ex) { Thread.currentThread().interrupt(); break; }
+                }
+                if (!examDone) {
+                    SwingUtilities.invokeLater(() -> {
+                        JOptionPane.showMessageDialog(this, "Time is up! Auto-submitting your exam.", "Time Up", JOptionPane.WARNING_MESSAGE);
+                        finishExam();
+                    });
+                }
+            });
+            timerThread.setDaemon(true); 
+            timerThread.start();
+        }
+
+        private void finishExam() {
+            examDone = true;
+            if (timerThread != null) timerThread.interrupt();
+            
+            liveSessions.remove(this);
+
+            int score = 0;
+            Map<String,Integer> topicCorrect = new LinkedHashMap<>();
+            Map<String,Integer> topicTotal   = new LinkedHashMap<>();
+
+            for (int i = 0; i < questions.size(); i++) {
+                Question q = questions.get(i);
+                String   t = q.getTopic();
+                topicTotal.merge(t, 1, Integer::sum);
+                if (answers[i] == q.getAnswerIndex()) {
+                    score++;
+                    topicCorrect.merge(t, 1, Integer::sum);
+                }
+            }
+
+            Result result = new Result(student.getName(), exam.getTitle(), score,
+                questions.size(), topicCorrect, topicTotal);
+            resultLedger.add(result);
+            
+            saveDatabase();
+            
+            showResultWindow(result);
+            dispose();
+        }
+
+        private void showResultWindow(Result r) {
+            // FIX: Using Document Modality here as well to prevent freezing the Teacher screen
+            JDialog rd = new JDialog((JFrame)getOwner(), "Your Result", Dialog.ModalityType.DOCUMENT_MODAL);
+            rd.setSize(580, 500);
+            rd.setLocationRelativeTo(getOwner());
+            rd.getContentPane().setBackground(C_BG);
+            rd.setLayout(new BorderLayout(0,0));
+
+            JPanel header = new JPanel();
+            header.setBackground(C_PANEL);
+            header.setLayout(new BoxLayout(header, BoxLayout.Y_AXIS));
+            header.setBorder(BorderFactory.createCompoundBorder(
+                BorderFactory.createMatteBorder(0,0,1,0,C_BORDER),
+                BorderFactory.createEmptyBorder(18,0,18,0)));
+
+            Color scoreColor = r.getPct() >= 60 ? C_GREEN : C_RED;
+
+            JLabel pctLbl   = UI.label(String.format("%.1f%%", r.getPct()),
+                new Font("SansSerif",Font.BOLD,52), scoreColor);
+            JLabel gradeLbl = UI.label(analyzer.getGrade(r.getPct()),
+                new Font("SansSerif",Font.BOLD,18), C_WHITE);
+            JLabel corLbl   = UI.label(
+                r.getScore() + " correct out of " + r.getTotal(), F_BODY, C_GREY);
+
+            pctLbl.setAlignmentX(Component.CENTER_ALIGNMENT);
+            gradeLbl.setAlignmentX(Component.CENTER_ALIGNMENT);
+            corLbl.setAlignmentX(Component.CENTER_ALIGNMENT);
+
+            header.add(pctLbl);
+            header.add(Box.createVerticalStrut(4));
+            header.add(gradeLbl);
+            header.add(Box.createVerticalStrut(4));
+            header.add(corLbl);
+            rd.add(header, BorderLayout.NORTH);
+
+            JTextArea ta = UI.monoArea();
+            ta.setText(ReportGenerator.studentReport(r, analyzer));
+            rd.add(UI.scroll(ta), BorderLayout.CENTER);
+
+            JButton closeBtn = UI.primaryBtn("  Close  ", C_BLUE);
+            closeBtn.addActionListener(e -> rd.dispose());
+            JPanel foot = UI.bg();
+            foot.setBorder(BorderFactory.createEmptyBorder(10,0,10,0));
+            foot.add(closeBtn);
+            rd.add(foot, BorderLayout.SOUTH);
+
+            rd.setVisible(true);
+        }
+    }
+
+    // =========================================================================
+    //  ENTRY POINT
+    // =========================================================================
+    public static void main(String[] args) {
+        try {
+            UIManager.setLookAndFeel(UIManager.getCrossPlatformLookAndFeelClassName());
+        } catch (Exception ignored) {}
+        
+        loadDatabase();
+        SwingUtilities.invokeLater(AppFrame::new);
+    }
+}
